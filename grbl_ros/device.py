@@ -33,7 +33,7 @@ from rclpy.action import ActionClient, ActionServer
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-
+from rcl_interfaces.msg import ParameterDescriptor
 from tf2_ros.transform_broadcaster import TransformBroadcaster
 
 
@@ -55,20 +55,20 @@ class grbl_node(Node):
         self.declare_parameters(
             namespace='',
             parameters=[
-                ('machine_id', 'cnc_001'),
-                ('port', '/dev/ttyUSB0'),
-                ('baudrate', 115200),
-                ('acceleration', 50),  # mm / min^2
-                ('x_max', 300),  # mm
-                ('y_max', 200),  # mm
-                ('z_max', 150),  # mm
-                ('default_v', 100),  # mm / min
-                ('x_max_v', 150),  # mm / min
-                ('y_max_v', 150),  # mm / min
-                ('z_max_v', 150),  # mm / min
-                ('x_steps', 100),  # mm
-                ('y_steps', 100),  # mm
-                ('z_steps', 100),  # mm
+                ('machine_id', 'cnc_001', ParameterDescriptor()),
+                ('port', '/dev/ttyUSB0', ParameterDescriptor()),
+                ('baudrate', 115200, ParameterDescriptor()),
+                ('acceleration', 50, ParameterDescriptor()),  # mm / min^2
+                ('x_max', 300, ParameterDescriptor()),  # mm
+                ('y_max', 200, ParameterDescriptor()),  # mm
+                ('z_max', 150, ParameterDescriptor()),  # mm
+                ('default_v', 100, ParameterDescriptor()),  # mm / min
+                ('x_max_v', 150, ParameterDescriptor()),  # mm / min
+                ('y_max_v', 150, ParameterDescriptor()),  # mm / min
+                ('z_max_v', 150, ParameterDescriptor()),  # mm / min
+                ('x_steps', 100, ParameterDescriptor()),  # mm
+                ('y_steps', 100, ParameterDescriptor()),  # mm
+                ('z_steps', 100, ParameterDescriptor()),  # mm
             ])
 
         self.machine_id = self.get_parameter('machine_id').get_parameter_value().string_value

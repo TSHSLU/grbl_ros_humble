@@ -27,17 +27,18 @@ from launch_ros.actions import Node
 def generate_launch_description():
     ld = LaunchDescription()
 
-    # TODO(evanflynn): add a for loop here to loop over each YAML file
-    config = os.path.join(
-        get_package_share_directory('grbl_ros'),
-        'config',
-        'cnc001.yaml')
+    
+    for i in range(1,2):
+        config = os.path.join(
+            get_package_share_directory('grbl_ros'),
+            'config',
+            f'cnc00{i}.yaml')
 
-    node = Node(
-        package='grbl_ros',
-        name='cnc_001',
-        executable='grbl_node',
-        parameters=[config])
+        node = Node(
+            package='grbl_ros',
+            name=f'cnc_00{i}',
+            executable='grbl_node',
+            parameters=[config])
 
     ld.add_action(node)
     return ld
