@@ -68,7 +68,5 @@ class grbl(control, command, configure, logging):
         self.y_steps_mm = 0                  # number of steps per centimeter
         self.z_steps_mm = 0                  # number of steps per centimeter
         self.idle = True                     # machine is idle
-        self.pos = [0.0, 0.0, 0.0]           # current position     [X, Y, Z]
-        self.angular = [0.0, 0.0, 0.0, 0.0]  # quaterion  [X, Y, Z, W]
         self.origin = [0.0, 0.0, 0.0]        # minimum coordinates  [X, Y, Z]
         self.limits = [0.0, 0.0, 0.0]        # maximum coordinates  [X, Y, Z]

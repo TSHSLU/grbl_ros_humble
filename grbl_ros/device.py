@@ -31,7 +31,7 @@ import rclpy
 from rclpy.action import ActionClient, ActionServer
 
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import UInt8
@@ -126,6 +126,7 @@ class grbl_node(Node):
         self.get_logger().warn('  port:       ' + str(port.get_parameter_value().string_value))
         self.get_logger().warn('  baudrate:   ' + str(baud.get_parameter_value().integer_value))
 
+        self.port_ok = True  # False once the serial port is missing or lost
         self.get_logger().info('Initializing GRBL Device')
         self.machine = grbl(self)
         self.get_logger().info('Starting up GRBL Device...')
@@ -147,28 +148,13 @@ class grbl_node(Node):
             self.machine.getStatus()
             self.machine.getSettings()
         else:
-            self.get_logger().warn('Could not detect GRBL device '
-                                   'on serial port ' + self.machine.port)
-            self.get_logger().warn('Are you sure the GRBL device '
-                                   'is connected and powered on?')
-            self.get_logger().warn(
-                '[ TIP ] Change the serial port and machine ID parameters')
-            self.get_logger().warn(
-                '[ TIP ] in the `grbl_ros/config` yaml file and use it at run-time:')
-            self.get_logger().warn(
-                '[ TIP ]   ros2 run grbl_ros grbl_node '
-                '--ros-args --params-file <path/to/config>.yaml')
-            # TODO(evanflynn): set this to a different color so it stands out?
-            self.get_logger().info('Node running in `debug` mode')
-            self.get_logger().info('GRBL device operation may not function as expected')
-            self.machine.mode = self.machine.MODE.DEBUG
-
-    def poseCallback(self, request, response):
-        self.machine.moveTo(request.position.x,
-                            request.position.y,
-                            request.position.z,
-                            blockUntilComplete=True)
-        return response
+            # Without the port there is nothing to drive. main() exits instead of running on
+            # without a machine, so the launch file's respawn tries again.
+            self.port_ok = False
+            self.get_logger().error('Could not open GRBL device on serial port '
+                                    + self.machine.port)
+            self.get_logger().error('Is the controller connected and powered on '
+                                    '(emergency stop released)?')
 
     def gcodeCallback(self, goal_handle):
         """
@@ -270,6 +256,19 @@ class grbl_node(Node):
     def get_result_callback(self, future):
         self.action_done_event.set()
 
+    def port_lost(self, error):
+        """
+        Shut down when the serial port fails, e.g. USB unplugged or emergency stop cut the power.
+
+        GRBL resets when its power returns, so there is no state worth keeping: main() exits
+        with 1 and the launch file's respawn opens the port again.
+        """
+        if not self.port_ok:
+            return
+        self.port_ok = False
+        self.get_logger().error('Serial port lost: ' + str(error))
+        rclpy.try_shutdown()
+
     def realtimeCallback(self, msg):
         """Pass one realtime byte (pause '!', resume '~', reset 0x18, jog cancel 0x85) to GRBL."""
         self.get_logger().info('[ realtime ] 0x%02X' % msg.data)
@@ -287,9 +286,16 @@ class grbl_node(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = grbl_node()
-    executor = MultiThreadedExecutor()
-    rclpy.spin(node, executor)
-    rclpy.shutdown()
+    if node.port_ok:
+        try:
+            rclpy.spin(node, MultiThreadedExecutor())
+        except (KeyboardInterrupt, ExternalShutdownException):
+            pass
+    node.destroy_node()
+    # try_shutdown: Ctrl+C or port_lost() may have shut the context down already.
+    rclpy.try_shutdown()
+    # Exit code 1 when the port is missing or was lost, so the launch file's respawn retries.
+    return 0 if node.port_ok else 1
 
 
 if __name__ == '__main__':

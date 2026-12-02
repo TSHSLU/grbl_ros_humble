@@ -81,13 +81,6 @@ class command(object):
             self.ensureMovementMode(True)
             # try to get current position
             self.send('?')
-            # start homing procedure
-            # TODO(flynneva): should this be done at startup?
-            # should probably be configurable by user if they want to or not
-            # self.home()
-            # TODO(flynneva): could cause issues if user is resuming a job
-            # set the current position as the origin (GRBL sometimes starts with z not 0)
-            # self.setOrigin()
         except serial.serialutil.SerialException:
             # Could not detect GRBL device on serial port ' + self.port
             # Are you sure the GRBL device is connected and powered on?
@@ -116,15 +109,22 @@ class command(object):
         if(len(gcode) > 0):
             responses = []
             if(self.mode == self.MODE.NORMAL):
-                with self.write_lock:
-                    self.s.write(str.encode(gcode + '\n'))
-                # wait until receive response with EOL character
-                r = self.s.readline().decode('utf-8').strip()
-                if(len(r) > 0):
-                    responses.append(r)
-                # check to see if there are more lines in waiting
-                while (self.s.inWaiting() > 0):
-                    responses.append(self.s.readline().decode('utf-8').strip())
+                try:
+                    with self.write_lock:
+                        self.s.write(str.encode(gcode + '\n'))
+                    # wait until receive response with EOL character
+                    r = self.s.readline().decode('utf-8').strip()
+                    if(len(r) > 0):
+                        responses.append(r)
+                    # check to see if there are more lines in waiting
+                    while (self.s.inWaiting() > 0):
+                        responses.append(self.s.readline().decode('utf-8').strip())
+                except serial.SerialException as error:
+                    # USB unplugged or controller power cut (emergency stop). ALARM ends the wait
+                    # loop in gcodeCallback; the node shuts down and the launch file respawns it.
+                    self.state = self.STATE.ALARM
+                    self.node.port_lost(error)
+                    return 'PORT_LOST'
                 self.handle_responses(responses, gcode)
                 # last response should always be the state of grbl
                 return responses[-1]
@@ -148,8 +148,11 @@ class command(object):
         """
         if(self.mode == self.MODE.DEBUG):
             return
-        with self.write_lock:
-            self.s.write(bytes([byte]))
+        try:
+            with self.write_lock:
+                self.s.write(bytes([byte]))
+        except serial.SerialException as error:
+            self.node.port_lost(error)
 
     def handle_responses(self, responses, cmd):
         # iterate over each response line

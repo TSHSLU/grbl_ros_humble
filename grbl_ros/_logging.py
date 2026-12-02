@@ -25,8 +25,6 @@ The grbl device logging functions
 
 from enum import IntEnum
 
-from geometry_msgs.msg import Pose
-
 
 class logging(object):
     """Logging class to hold all logging functions for the grbl device class."""
@@ -52,21 +50,6 @@ class logging(object):
             return 'DEBUG GRBL device is happy!'
         else:
             return 'UNDEFINED GRBL MODE'
-
-    def getPose(self):
-        """Get the last Pose recorded of the GRBL device."""
-        pose = Pose()
-        pose.position.x = float(self.pos[0])
-        pose.position.y = float(self.pos[1])
-        pose.position.z = float(self.pos[2])
-        # this parameters are set to 0
-        # the cnc its a XYZ 3 DOF mechanism and doesnt need it
-        # TODO(evanflynn): could be useful for higher DOF machines?
-        pose.orientation.x = float(self.angular[0])
-        pose.orientation.y = float(self.angular[1])
-        pose.orientation.z = float(self.angular[2])
-        pose.orientation.w = float(self.angular[3])
-        return pose
 
     def decodeStatus(self, status):
         if('error' in status):
