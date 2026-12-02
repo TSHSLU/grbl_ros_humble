@@ -109,30 +109,52 @@ class command(object):
         if(len(gcode) > 0):
             responses = []
             if(self.mode == self.MODE.NORMAL):
-                try:
-                    with self.write_lock:
-                        self.s.write(str.encode(gcode + '\n'))
-                    # wait until receive response with EOL character
-                    r = self.s.readline().decode('utf-8').strip()
-                    if(len(r) > 0):
-                        responses.append(r)
-                    # check to see if there are more lines in waiting
-                    while (self.s.inWaiting() > 0):
-                        responses.append(self.s.readline().decode('utf-8').strip())
-                except serial.SerialException as error:
-                    # USB unplugged or controller power cut (emergency stop). ALARM ends the wait
-                    # loop in gcodeCallback; the node shuts down and the launch file respawns it.
-                    self.state = self.STATE.ALARM
-                    self.node.port_lost(error)
-                    return 'PORT_LOST'
+                answer = None
+                with self.exchange_lock:
+                    try:
+                        # Lines still waiting belong to earlier exchanges: the 'ok's of the
+                        # startup 'G90\r\n', a status report that came after its 'ok', pushed
+                        # messages. Handle them now, or they would be taken as this line's
+                        # answer and every later answer would be shifted by one.
+                        while self.s.inWaiting() > 0:
+                            r = self.read_line()
+                            if r and r != 'ok':
+                                responses.append(r)
+                        with self.write_lock:
+                            self.s.write(str.encode(gcode + '\n'))
+                        # Read until GRBL answers this line: 'ok' or 'error:N', or 'ALARM:N' or
+                        # the reset banner ('Grbl 1.1h ...') when it never will. For '?' also wait
+                        # for the status report, which GRBL may send after the 'ok'.
+                        while (answer is None or
+                               (gcode == '?' and not any(r[0] == '<' for r in responses))):
+                            r = self.read_line()
+                            if not r:
+                                continue  # a reset sends empty lines before its banner
+                            responses.append(r)
+                            if r == 'ok' or r.startswith(('error', 'ALARM', 'Grbl')):
+                                answer = r
+                                if r.startswith('Grbl'):
+                                    break  # reset: no status report will follow either
+                    except serial.SerialException as error:
+                        # USB unplugged or controller power cut (emergency stop). ALARM ends the
+                        # wait loop in gcodeCallback; the node shuts down and the launch file
+                        # respawns it.
+                        self.state = self.STATE.ALARM
+                        self.node.port_lost(error)
+                        return 'PORT_LOST'
                 self.handle_responses(responses, gcode)
-                # last response should always be the state of grbl
-                return responses[-1]
+                # A reset banner anywhere means GRBL was reset since the last exchange (stop), also
+                # when it came before this line and GRBL is Idle again.
+                return next((r for r in responses if r.startswith('Grbl')), answer)
             elif(self.mode == self.MODE.DEBUG):
                 # in debug mode just return the GCODE that was input
                 return 'Sent: ' + gcode
         else:
             return 'MISSING_GCODE'
+
+    def read_line(self):
+        """Read one line from GRBL without line end ('' for an empty line)."""
+        return self.s.readline().decode('utf-8', 'replace').strip()
 
     def realtime(self, byte):
         """
@@ -157,11 +179,13 @@ class command(object):
     def handle_responses(self, responses, cmd):
         # iterate over each response line
         for line in responses:
-            if(line.find('ok') == -1):
-                self.node.get_logger().info('[ ' + str(cmd) + ' ] ' + str(line))
-            # check if line is grbl status report
+            # Status reports are published, not logged: at 20 Hz they would flood the log.
             if(line[0] == '<'):
                 self.parse_status(line)
+            elif(line.startswith(('error', 'ALARM'))):
+                self.node.get_logger().warn('[ ' + str(cmd) + ' ] ' + self.decodeStatus(line))
+            elif(line != 'ok'):
+                self.node.get_logger().info('[ ' + str(cmd) + ' ] ' + str(line))
 
     def parse_status(self, status):
         try:

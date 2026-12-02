@@ -38,6 +38,11 @@ from std_msgs.msg import UInt8
 from tf2_ros.transform_broadcaster import TransformBroadcaster
 
 
+# Status poll while a goal waits for a move (20 Hz). Only one poller runs at a time: the
+# manager polls with 4 Hz while no goal runs.
+POLL_PERIOD_S = 0.05
+
+
 class grbl_node(Node):
     """
     A ROS2 node representing a single GRBL device.
@@ -164,35 +169,38 @@ class grbl_node(Node):
 
         """
         result = SendGcodeCmd.Result()
-        status = self.machine.send(str(goal_handle.request.command))
-        if(status.find('error') > -1):
-            # grbl device returned error code
-            # decode error
-            self.decode_error(status)
-            result.success = False
-        elif(status.find('ok') > -1):
-            # grbl device running command
-            # check state
-            self.machine.send(str('?'))
-            if(self.machine.state.name.upper() == self.machine.STATE.RUN.name):
-                # machine still running command
-                # wait until machine is idle
-                status_msg = SendGcodeCmd.Feedback()
-                while self.machine.state.name.upper() == self.machine.STATE.RUN.name:
-                    # poll status, publish position
-                    time.sleep(0.01)
-                    self.machine.send(str('?'))
-                    status_msg.status = 'Running ' + str(goal_handle.request.command)
-                    goal_handle.publish_feedback(status_msg)
-            # elif(self.machine.state.name.upper() == self.machine.STATE.ALARM.name):
-                # machine alarm is still active
-                # self.get_logger().warn('ALARM')
-            goal_handle.succeed()
-            result.success = True
+        command = str(goal_handle.request.command)
+        status = self.machine.send(command)
+        if(status == 'ok' and command != '?'):
+            # Wait while the line moves the machine, also through a feed hold, so the goal only
+            # ends when the move is done or stopped (patch P4). '$J' is not waited for (state
+            # JOG): handwheel steps must queue up in GRBL; the manager watches the status.
+            # A status poll ('?') never waits, or a poll during a hold would block until resume.
+            self.machine.send('?')
+            moved = stopped = False
+            feedback = SendGcodeCmd.Feedback(status='Running ' + command)
+            while self.machine.state in (self.machine.STATE.RUN, self.machine.STATE.HOLD):
+                moved = True
+                time.sleep(POLL_PERIOD_S)
+                if self.machine.send('?').startswith(('Grbl', 'PORT_LOST')):
+                    stopped = True  # reset (stop) or lost port: the move is over, not done
+                    break
+                goal_handle.publish_feedback(feedback)
+            # A move only counts as done when it ended in Idle, not by reset, alarm or lost port.
+            result.success = not moved or (
+                not stopped and self.machine.state == self.machine.STATE.IDLE)
+        elif(status == 'ok'):
+            result.success = True  # status poll; parse_status has published the state
         else:
-            # grbl device returned unknown
-            self.get_logger().warn(status)
+            # 'error:N' (logged with its name), or a reset/alarm instead of an answer
+            self.get_logger().warn('[ ' + command + ' ] not done: ' + status)
             result.success = False
+        if not self.port_ok:
+            return result  # the context is shut down; rclpy can no longer publish the state
+        if result.success:
+            goal_handle.succeed()
+        else:
+            goal_handle.abort()
         return result
 
     def streamCallback(self, goal_handle):

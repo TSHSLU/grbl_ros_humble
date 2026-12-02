@@ -52,6 +52,10 @@ class grbl(control, command, configure, logging):
         # bytes from interleaving. It does not cover readline(), so a realtime byte never waits
         # for the answer to a running line.
         self.write_lock = Lock()
+        # One line exchange (write + read the answer) at a time (patch P4): rclpy runs action
+        # goals as parallel tasks whatever their callback group, and two readers on one port
+        # split each other's lines.
+        self.exchange_lock = Lock()
         self.abs_move = None     # GRBL has 2 movement modes: relative and absolute
         self.machine_id = 'cnc_000'
         self.baudrate = 0

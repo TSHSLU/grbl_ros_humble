@@ -52,14 +52,13 @@ class logging(object):
             return 'UNDEFINED GRBL MODE'
 
     def decodeStatus(self, status):
-        if('error' in status):
-            err = status.split(':', 1)[1]
-            if(type(err) == int()):
-                return self.STATUS(int(status.split(':', 1)[1])).name
-            else:
-                return err
-        else:
-            return status
+        """Add the name to a GRBL error, e.g. 'error:9' -> 'error:9 LOCKED_OUT' (if known)."""
+        if(status.startswith('error:')):
+            try:
+                return status + ' ' + self.STATUS(int(status.split(':', 1)[1])).name
+            except ValueError:
+                pass
+        return status
 
     class MODE(IntEnum):
         """Operation modes of the GRBL device, helpful for debugging."""
