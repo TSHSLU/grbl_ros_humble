@@ -30,10 +30,11 @@ from grbl_ros import grbl
 import rclpy
 from rclpy.action import ActionClient, ActionServer
 
-from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rcl_interfaces.msg import ParameterDescriptor
+from std_msgs.msg import UInt8
 from tf2_ros.transform_broadcaster import TransformBroadcaster
 
 
@@ -78,6 +79,11 @@ class grbl_node(Node):
         self.pub_mpos_ = self.create_publisher(Pose, self.machine_id + '/machine_position', 5)
         self.pub_wpos_ = self.create_publisher(Pose, self.machine_id + '/work_position', 5)
         self.pub_state_ = self.create_publisher(State, self.machine_id + '/state', 5)
+        # Realtime commands (patch P3). Own callback group: the action callbacks block while a
+        # move runs, and pause or stop must get through exactly then.
+        self.sub_realtime_ = self.create_subscription(
+            UInt8, self.machine_id + '/realtime_cmd', self.realtimeCallback, 10,
+            callback_group=MutuallyExclusiveCallbackGroup())
         # Initialize Services
         self.srv_stop_ = self.create_service(
             Stop, self.machine_id + '/stop', self.stopCallback)
@@ -263,6 +269,11 @@ class grbl_node(Node):
 
     def get_result_callback(self, future):
         self.action_done_event.set()
+
+    def realtimeCallback(self, msg):
+        """Pass one realtime byte (pause '!', resume '~', reset 0x18, jog cancel 0x85) to GRBL."""
+        self.get_logger().info('[ realtime ] 0x%02X' % msg.data)
+        self.machine.realtime(msg.data)
 
     def stopCallback(self, request, response):
         # stop steppers

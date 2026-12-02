@@ -116,7 +116,8 @@ class command(object):
         if(len(gcode) > 0):
             responses = []
             if(self.mode == self.MODE.NORMAL):
-                self.s.write(str.encode(gcode + '\n'))
+                with self.write_lock:
+                    self.s.write(str.encode(gcode + '\n'))
                 # wait until receive response with EOL character
                 r = self.s.readline().decode('utf-8').strip()
                 if(len(r) > 0):
@@ -132,6 +133,23 @@ class command(object):
                 return 'Sent: ' + gcode
         else:
             return 'MISSING_GCODE'
+
+    def realtime(self, byte):
+        """
+        Send one GRBL realtime command byte, e.g. '!' (0x21), '~' (0x7E), 0x18 or 0x85.
+
+        No line end and no answer: GRBL takes realtime bytes out of the serial stream at once,
+        even in the middle of a line. So this must not wait for send() and its readline().
+
+        Args:
+        ----
+            byte (int): the realtime command (0-255)
+
+        """
+        if(self.mode == self.MODE.DEBUG):
+            return
+        with self.write_lock:
+            self.s.write(bytes([byte]))
 
     def handle_responses(self, responses, cmd):
         # iterate over each response line
@@ -200,42 +218,45 @@ class command(object):
         state_msg = State()
         state_msg.header.stamp = self.node.get_clock().now().to_msg()
         state_msg.header.frame_id = self.machine_id
+        # GRBL reports some states with a substate, e.g. 'Hold:0' (hold complete) or 'Door:1'.
+        # Compare only the state; state_name keeps the full text so clients see the substate.
+        name = state.split(':')[0].upper()
         # TODO(flynneva): should probably be a switch/case?
-        if(state.upper() == self.STATE.IDLE.name):
+        if(name == self.STATE.IDLE.name):
             state_msg.state = self.STATE.IDLE
-            state_msg.state_name = self.STATE.IDLE.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.IDLE
-        elif(state.upper() == self.STATE.RUN.name):
+        elif(name == self.STATE.RUN.name):
             state_msg.state = self.STATE.RUN
-            state_msg.state_name = self.STATE.RUN.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.RUN
-        elif(state.upper() == self.STATE.ALARM.name):
+        elif(name == self.STATE.ALARM.name):
             state_msg.state = self.STATE.ALARM
-            state_msg.state_name = self.STATE.ALARM.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.ALARM
-        elif(state.upper() == self.STATE.JOG.name):
+        elif(name == self.STATE.JOG.name):
             state_msg.state = self.STATE.JOG
-            state_msg.state_name = self.STATE.JOG.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.JOG
-        elif(state.upper() == self.STATE.HOLD.name):
+        elif(name == self.STATE.HOLD.name):
             state_msg.state = self.STATE.HOLD
-            state_msg.state_name = self.STATE.HOLD.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.HOLD
-        elif(state.upper() == self.STATE.DOOR.name):
+        elif(name == self.STATE.DOOR.name):
             state_msg.state = self.STATE.DOOR
-            state_msg.state_name = self.STATE.DOOR.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.DOOR
-        elif(state.upper() == self.STATE.CHECK.name):
+        elif(name == self.STATE.CHECK.name):
             state_msg.state = self.STATE.CHECK
-            state_msg.state_name = self.STATE.CHECK.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.CHECK
-        elif(state.upper() == self.STATE.HOME.name):
+        elif(name == self.STATE.HOME.name):
             state_msg.state = self.STATE.HOME
-            state_msg.state_name = self.STATE.HOME.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.HOME
-        elif(state.upper() == self.STATE.SLEEP.name):
+        elif(name == self.STATE.SLEEP.name):
             state_msg.state = self.STATE.SLEEP
-            state_msg.state_name = self.STATE.SLEEP.name
+            state_msg.state_name = state.upper()
             self.state = self.STATE.SLEEP
         return state_msg
 

@@ -32,6 +32,8 @@ code from the grbl device code.
 
 """
 
+from threading import Lock
+
 from ._command import command
 from ._configure import configure
 from ._control import control
@@ -46,6 +48,10 @@ class grbl(control, command, configure, logging):
         self.state = self.STATE.ALARM  # initalize to alarm state for safety
         self.node = node  # so we can pass info to ROS
         self.s = None    # serial port object
+        # send() and realtime() write from different threads (patch P3); the lock keeps their
+        # bytes from interleaving. It does not cover readline(), so a realtime byte never waits
+        # for the answer to a running line.
+        self.write_lock = Lock()
         self.abs_move = None     # GRBL has 2 movement modes: relative and absolute
         self.machine_id = 'cnc_000'
         self.baudrate = 0
