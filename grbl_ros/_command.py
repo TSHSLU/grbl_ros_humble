@@ -88,8 +88,6 @@ class command(object):
 
     def shutdown(self):
         """Shutdown the GRBL machine."""
-        # TODO(flynneva): probably should do some more serious shutdown logic here
-        # close the serial connection
         self.s.close()
 
     def send(self, gcode):
@@ -105,7 +103,7 @@ class command(object):
             str: response of GRBL device to GCODE
 
         """
-        # TODO(evanflynn): need to add some input checking to make sure its valid GCODE
+        
         if(len(gcode) > 0):
             responses = []
             if(self.mode == self.MODE.NORMAL):

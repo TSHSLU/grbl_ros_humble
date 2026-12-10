@@ -54,7 +54,6 @@ class grbl_node(Node):
     """
 
     def __init__(self):
-        # TODO(evanflynn): init node with machine_id param input or arg
         super().__init__('grbl_device')
 
         self.get_logger().info('Declaring ROS parameters')
