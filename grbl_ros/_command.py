@@ -118,21 +118,25 @@ class command(object):
                             r = self.read_line()
                             if r and r != 'ok':
                                 responses.append(r)
+                        # '?' is a realtime command and goes without line end. As '?\n' it would
+                        # also need the 'ok' for the empty line, and in a feed hold GRBL parses
+                        # no lines until resume: that 'ok' never came and polling stopped.
+                        if gcode == '?':
+                            data, ends = b'?', ('<', 'Grbl')
+                        else:
+                            data, ends = str.encode(gcode + '\n'), ('ok', 'error', 'ALARM', 'Grbl')
                         with self.write_lock:
-                            self.s.write(str.encode(gcode + '\n'))
-                        # Read until GRBL answers this line: 'ok' or 'error:N', or 'ALARM:N' or
-                        # the reset banner ('Grbl 1.1h ...') when it never will. For '?' also wait
-                        # for the status report, which GRBL may send after the 'ok'.
-                        while (answer is None or
-                               (gcode == '?' and not any(r[0] == '<' for r in responses))):
+                            self.s.write(data)
+                        # Read until the answer: the status report for '?'; 'ok' or 'error:N'
+                        # for a line, or 'ALARM:N' when it never will. The reset banner
+                        # ('Grbl 1.1h ...') ends both, since nothing else follows a reset.
+                        while answer is None:
                             r = self.read_line()
                             if not r:
                                 continue  # a reset sends empty lines before its banner
                             responses.append(r)
-                            if r == 'ok' or r.startswith(('error', 'ALARM', 'Grbl')):
+                            if r.startswith(ends):
                                 answer = r
-                                if r.startswith('Grbl'):
-                                    break  # reset: no status report will follow either
                     except serial.SerialException as error:
                         # USB unplugged or controller power cut (emergency stop). ALARM ends the
                         # wait loop in gcodeCallback; the node shuts down and the launch file

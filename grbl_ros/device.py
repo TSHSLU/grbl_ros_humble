@@ -86,7 +86,9 @@ class grbl_node(Node):
         # Realtime commands (patch P3). Own callback group: the action callbacks block while a
         # move runs, and pause or stop must get through exactly then.
         self.sub_realtime_ = self.create_subscription(
-            UInt8, self.machine_id + '/realtime_cmd', self.realtimeCallback, 10,
+            UInt8,
+            self.machine_id + '/realtime_cmd', self.realtimeCallback,
+            10,
             callback_group=MutuallyExclusiveCallbackGroup())
         # Initialize Services
         self.srv_stop_ = self.create_service(
@@ -170,7 +172,10 @@ class grbl_node(Node):
         result = SendGcodeCmd.Result()
         command = str(goal_handle.request.command)
         status = self.machine.send(command)
-        if(status == 'ok' and command != '?'):
+        if(command == '?'):
+            # status poll: answered by the report itself, which parse_status has published
+            result.success = status.startswith('<')
+        elif(status == 'ok'):
             # Wait while the line moves the machine, also through a feed hold, so the goal only
             # ends when the move is done or stopped (patch P4). '$J' is not waited for (state
             # JOG): handwheel steps must queue up in GRBL; the manager watches the status.
@@ -188,8 +193,6 @@ class grbl_node(Node):
             # A move only counts as done when it ended in Idle, not by reset, alarm or lost port.
             result.success = not moved or (
                 not stopped and self.machine.state == self.machine.STATE.IDLE)
-        elif(status == 'ok'):
-            result.success = True  # status poll; parse_status has published the state
         else:
             # 'error:N' (logged with its name), or a reset/alarm instead of an answer
             self.get_logger().warn('[ ' + command + ' ] not done: ' + status)
