@@ -24,6 +24,7 @@ The grbl device command functions
 """
 
 import re
+import time
 
 from geometry_msgs.msg import Pose
 from geometry_msgs.msg import TransformStamped
@@ -86,6 +87,13 @@ class command(object):
             self.ensureMovementMode(True)
             # try to get current position
             self.send('?')
+            if self.state == self.STATE.HOLD:
+                # Left over from an earlier run, e.g. the node was restarted during M0. In a hold
+                # GRBL answers no line, so the next send() would wait forever.
+                self.node.get_logger().warn('GRBL is in a hold from before: resetting it')
+                self.s.write(b'\x18')
+                while not self.read_line().startswith('Grbl'):
+                    pass
         except serial.serialutil.SerialException:
             # Could not detect GRBL device on serial port ' + self.port
             # Are you sure the GRBL device is connected and powered on?
@@ -135,10 +143,19 @@ class command(object):
                         # Read until the answer: the status report for '?'; 'ok' or 'error:N'
                         # for a line, or 'ALARM:N' when it never will. The reset banner
                         # ('Grbl 1.1h ...') ends both, since nothing else follows a reset.
+                        if gcode != '?':
+                            self.waiting_since = time.monotonic()
                         while answer is None:
                             r = self.read_line()
                             if not r:
+                                if not self.node.context.ok():
+                                    return 'SHUTDOWN'   # main() has cancelled the read
                                 continue  # a reset sends empty lines before its banner
+                            if r.startswith('<') and gcode != '?':
+                                # Answer to poll_while_waiting(): publish it now. The 'ok' can
+                                # take minutes (M0 waits for the operator).
+                                self.parse_status(r)
+                                continue
                             responses.append(r)
                             if r.startswith(ends):
                                 answer = r
@@ -149,6 +166,7 @@ class command(object):
                         self.state = self.STATE.ALARM
                         self.node.port_lost(error)
                         return 'PORT_LOST'
+                self.waiting_since = None
                 self.handle_responses(responses, gcode)
                 # A reset banner anywhere means GRBL was reset since the last exchange (stop), also
                 # when it came before this line and GRBL is Idle again.
@@ -158,6 +176,17 @@ class command(object):
                 return 'Sent: ' + gcode
         else:
             return 'MISSING_GCODE'
+
+    def poll_while_waiting(self, after_s):
+        """
+        Ask for a status if a line has been waiting for its 'ok' for longer than after_s.
+
+        GRBL holds the 'ok' back during M0, a dwell (G4) or homing but still answers '?'. Not at
+        once: a '?' that overtakes '$H' would report the ALARM that the homing is about to clear.
+        """
+        since = self.waiting_since
+        if since is not None and time.monotonic() - since > after_s:
+            self.realtime(ord('?'))
 
     def read_line(self):
         """Read one line from GRBL without line end ('' for an empty line)."""

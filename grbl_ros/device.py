@@ -42,6 +42,8 @@ from tf2_ros.transform_broadcaster import TransformBroadcaster
 # Status poll while a goal waits for a move (20 Hz). Only one poller runs at a time: the
 # manager polls with 4 Hz while no goal runs.
 POLL_PERIOD_S = 0.05
+# Status poll while a line waits for its 'ok' (4 Hz), e.g. during M0.
+WAIT_POLL_PERIOD_S = 0.25
 
 
 class grbl_node(Node):
@@ -163,6 +165,9 @@ class grbl_node(Node):
         if(self.machine.s):
             self.machine.getStatus()
             self.machine.getSettings()
+            # Own callback group: the action callback blocks until the 'ok' arrives.
+            self.create_timer(WAIT_POLL_PERIOD_S, self.waitPollCallback,
+                              callback_group=MutuallyExclusiveCallbackGroup())
         else:
             # Without the port there is nothing to drive. main() exits instead of running on
             # without a machine, so the launch file's respawn tries again.
@@ -207,8 +212,8 @@ class grbl_node(Node):
             # 'error:N' (logged with its name), or a reset/alarm instead of an answer
             self.get_logger().warn('[ ' + command + ' ] not done: ' + status)
             result.success = False
-        if not self.port_ok:
-            return result  # the context is shut down; rclpy can no longer publish the state
+        if not self.context.ok():
+            return result  # port lost or Ctrl+C: rclpy can no longer publish the state
         if result.success:
             goal_handle.succeed()
         else:
@@ -294,6 +299,10 @@ class grbl_node(Node):
         self.get_logger().info('[ realtime ] 0x%02X' % msg.data)
         self.machine.realtime(msg.data)
 
+    def waitPollCallback(self):
+        """Keep the status coming while GRBL holds back the 'ok' of a line."""
+        self.machine.poll_while_waiting(WAIT_POLL_PERIOD_S)
+
     def stopCallback(self, request, response):
         # stop steppers
         if request.data == 's':
@@ -311,9 +320,12 @@ def main(args=None):
             rclpy.spin(node, MultiThreadedExecutor())
         except (KeyboardInterrupt, ExternalShutdownException):
             pass
-    node.destroy_node()
     # try_shutdown: Ctrl+C or port_lost() may have shut the context down already.
     rclpy.try_shutdown()
+    if node.machine.s:
+        # A line may still wait for its 'ok' (M0); without this its thread keeps the process alive.
+        node.machine.s.cancel_read()
+    node.destroy_node()
     # Exit code 1 when the port is missing or was lost, so the launch file's respawn retries.
     return 0 if node.port_ok else 1
 

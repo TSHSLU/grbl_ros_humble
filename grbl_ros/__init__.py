@@ -56,6 +56,8 @@ class grbl(control, command, configure, logging):
         # goals as parallel tasks whatever their callback group, and two readers on one port
         # split each other's lines.
         self.exchange_lock = Lock()
+        # time.monotonic() when the line was sent whose 'ok' is still missing, else None
+        self.waiting_since = None
         self.abs_move = None     # GRBL has 2 movement modes: relative and absolute
         self.machine_id = 'cnc_000'
         self.baudrate = 0
