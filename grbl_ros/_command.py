@@ -23,6 +23,8 @@ Functions to command the GRBL device.
 The grbl device command functions
 """
 
+import re
+
 from geometry_msgs.msg import Pose
 from geometry_msgs.msg import TransformStamped
 from geometry_msgs.msg import Vector3
@@ -30,6 +32,8 @@ from geometry_msgs.msg import Vector3
 from grbl_msgs.msg import State
 
 import serial
+
+from std_msgs.msg import String
 
 
 class command(object):
@@ -185,6 +189,11 @@ class command(object):
             # Status reports are published, not logged: at 20 Hz they would flood the log.
             if(line[0] == '<'):
                 self.parse_status(line)
+            # '[GC:G0 G54 G17 ...]' answers '$G', which the manager sends every second: same here.
+            elif(line.startswith('[GC:')):
+                wcs = re.search(r'\bG5[4-9](\.\d)?\b', line)
+                if wcs:
+                    self.node.pub_wcs_.publish(String(data=wcs.group()))
             elif(line.startswith(('error', 'ALARM'))):
                 self.node.get_logger().warn('[ ' + str(cmd) + ' ] ' + self.decodeStatus(line))
             elif(line != 'ok'):

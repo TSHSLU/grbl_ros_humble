@@ -35,7 +35,7 @@ from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rcl_interfaces.msg import ParameterDescriptor
-from std_msgs.msg import UInt8
+from std_msgs.msg import String, UInt8
 from tf2_ros.transform_broadcaster import TransformBroadcaster
 
 
@@ -85,9 +85,11 @@ class grbl_node(Node):
         self.pub_mpos_ = self.create_publisher(Pose, self.machine_id + '/machine_position', 5)
         # Active work offset (m): work position = machine position - offset. Latched, because
         # GRBL only reports it now and then and a late subscriber needs the last value.
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pub_wco_ = self.create_publisher(
-            Vector3, self.machine_id + '/work_offset',
-            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            Vector3, self.machine_id + '/work_offset', latched)
+        # Active coordinate system ('G54'..'G59'), taken from the answer to '$G'.
+        self.pub_wcs_ = self.create_publisher(String, self.machine_id + '/active_wcs', latched)
         self.pub_state_ = self.create_publisher(State, self.machine_id + '/state', 5)
         # Realtime commands (patch P3). Own callback group: the action callbacks block while a
         # move runs, and pause or stop must get through exactly then.
