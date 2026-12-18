@@ -20,7 +20,7 @@
 from threading import Event
 import time
 
-from geometry_msgs.msg import Pose
+from geometry_msgs.msg import Pose, Vector3
 
 from grbl_msgs.action import SendGcodeCmd, SendGcodeFile
 from grbl_msgs.msg import State
@@ -33,6 +33,7 @@ from rclpy.action import ActionClient, ActionServer
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import UInt8
 from tf2_ros.transform_broadcaster import TransformBroadcaster
@@ -75,13 +76,18 @@ class grbl_node(Node):
                 ('y_steps', 100, ParameterDescriptor()),  # mm
                 ('z_steps', 100, ParameterDescriptor()),  # mm
             ])
-
+        # Get parameter values
         self.machine_id = self.get_parameter('machine_id').get_parameter_value().string_value
         self.get_logger().info('Initializing Publishers & Subscribers')
+
         # Initialize Publishers
         self.pub_tf_ = TransformBroadcaster(self)
         self.pub_mpos_ = self.create_publisher(Pose, self.machine_id + '/machine_position', 5)
-        self.pub_wpos_ = self.create_publisher(Pose, self.machine_id + '/work_position', 5)
+        # Active work offset (m): work position = machine position - offset. Latched, because
+        # GRBL only reports it now and then and a late subscriber needs the last value.
+        self.pub_wco_ = self.create_publisher(
+            Vector3, self.machine_id + '/work_offset',
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.pub_state_ = self.create_publisher(State, self.machine_id + '/state', 5)
         # Realtime commands (patch P3). Own callback group: the action callbacks block while a
         # move runs, and pause or stop must get through exactly then.
@@ -90,9 +96,11 @@ class grbl_node(Node):
             self.machine_id + '/realtime_cmd', self.realtimeCallback,
             10,
             callback_group=MutuallyExclusiveCallbackGroup())
+
         # Initialize Services
         self.srv_stop_ = self.create_service(
             Stop, self.machine_id + '/stop', self.stopCallback)
+
         # Initialize Actions
         self.action_done_event = Event()
         self.callback_group = ReentrantCallbackGroup()

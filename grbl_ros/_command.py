@@ -25,6 +25,7 @@ The grbl device command functions
 
 from geometry_msgs.msg import Pose
 from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import Vector3
 
 from grbl_msgs.msg import State
 
@@ -207,6 +208,10 @@ class command(object):
             state_msg = self.handle_state(fields[0])
             # parse current position
             self.handle_current_pose(fields[1])
+            # The work offset is only in some reports: after a change and every 10-30 reports.
+            for field in fields[2:]:
+                if field.startswith('WCO:'):
+                    self.handle_work_offset(field)
             # publish status
             self.node.pub_state_.publish(state_msg)
         except IndexError:
@@ -243,6 +248,11 @@ class command(object):
         self.node.pub_tf_.sendTransform(transforms)
         return
 
+    def handle_work_offset(self, field):
+        """Publish 'WCO:x,y,z' (mm): the active G54-G59 plus G92 and tool length offset."""
+        x, y, z = (float(v) / 1000.0 for v in field.split(':')[1].split(',')[:3])
+        self.node.pub_wco_.publish(Vector3(x=x, y=y, z=z))
+
     def handle_state(self, state):
         state_msg = State()
         state_msg.header.stamp = self.node.get_clock().now().to_msg()
@@ -250,7 +260,7 @@ class command(object):
         # GRBL reports some states with a substate, e.g. 'Hold:0' (hold complete) or 'Door:1'.
         # Compare only the state; state_name keeps the full text so clients see the substate.
         name = state.split(':')[0].upper()
-        # TODO(flynneva): should probably be a switch/case?
+        
         if(name == self.STATE.IDLE.name):
             state_msg.state = self.STATE.IDLE
             state_msg.state_name = state.upper()
