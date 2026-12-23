@@ -25,6 +25,7 @@ from geometry_msgs.msg import Pose, Vector3
 from grbl_msgs.action import SendGcodeCmd, SendGcodeFile
 from grbl_msgs.msg import State
 from grbl_ros import grbl
+from grbl_ros._trace import Trace
 
 import rclpy
 from rclpy.action import ActionClient, ActionServer
@@ -75,6 +76,8 @@ class grbl_node(Node):
                 ('x_steps', 100),  # mm
                 ('y_steps', 100),  # mm
                 ('z_steps', 100),  # mm
+                ('trace', False),  # performance measurement, see _trace.py
+                ('trace_dir', '.'),
             ])
         # Get parameter values
         self.machine_id = self.get_parameter('machine_id').get_parameter_value().string_value
@@ -139,6 +142,8 @@ class grbl_node(Node):
         self.port_ok = True  # False once the serial port is missing or lost
         self.get_logger().info('Initializing GRBL Device')
         self.machine = grbl(self)
+        if self.get_parameter('trace').value:
+            self.machine.trace = Trace(self.get_parameter('trace_dir').value, 'grbl')
         self.get_logger().info('Starting up GRBL Device...')
         self.machine.startup(self.machine_id,
                              port.get_parameter_value().string_value,
@@ -177,7 +182,10 @@ class grbl_node(Node):
         """
         result = SendGcodeCmd.Result()
         command = str(goal_handle.request.command)
-        status = self.machine.send(command)
+        if self.machine.trace:
+            status = self.machine.send(command, bytes(goal_handle.goal_id.uuid).hex())
+        else:
+            status = self.machine.send(command)
         if(command == '?'):
             result.success = status.startswith('<')
         elif(status == 'ok'):
@@ -296,6 +304,8 @@ def main(args=None):
             pass
     # try_shutdown: Ctrl+C or port_lost() may have shut the context down already.
     rclpy.try_shutdown()
+    if node.machine.trace:
+        node.machine.trace.write()
     if node.machine.s:
         # A line may still wait for its 'ok' (M0); without this its thread keeps the process alive.
         node.machine.s.cancel_read()

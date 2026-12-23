@@ -103,13 +103,14 @@ class command(object):
         """Shutdown the GRBL machine."""
         self.s.close()
 
-    def send(self, gcode):
+    def send(self, gcode, goal=''):
         """
         Send some specified GCODE to the GRBL machine.
 
         Args:
         ----
             gcode (str): GCODE string to send
+            goal (str): id of the action goal, only for the trace
 
         Return:
         ------
@@ -135,6 +136,10 @@ class command(object):
                         else:
                             data, ends = str.encode(gcode + '\n'), ('ok', 'error', 'ALARM', 'Grbl')
                         with self.write_lock:
+                            if self.trace:
+                                self.trace_goal = goal
+                                self.trace.add('T3', goal, gcode,
+                                               'poll' if gcode in ('?', '$G') else '')
                             self.s.write(data)
                         if gcode != '?':
                             self.waiting_since = time.monotonic()
@@ -183,7 +188,13 @@ class command(object):
 
     def read_line(self):
         """Read one line from GRBL without line end ('' for an empty line)."""
-        return self.s.readline().decode('utf-8', 'replace').strip()
+        line = self.s.readline().decode('utf-8', 'replace').strip()
+        if self.trace:
+            if line.startswith(('ok', 'error')):
+                self.trace.add('T4', self.trace_goal, line)
+            elif line.startswith('<'):
+                self.trace.add('status', self.trace_goal, line)
+        return line
 
     def realtime(self, byte):
         """
@@ -200,6 +211,14 @@ class command(object):
             return
         try:
             with self.write_lock:
+                if self.trace:
+                    if byte == 0x85:
+                        # Position at the stop; the next send() reads the answer.
+                        self.trace.add('T3', text='?', note='stop')
+                        self.s.write(b'?')
+                    poll = byte == ord('?')
+                    self.trace.add('T3', text='?' if poll else f'0x{byte:02X}',
+                                   note='poll' if poll else '')
                 self.s.write(bytes([byte]))
         except serial.SerialException as error:
             self.node.port_lost(error)
