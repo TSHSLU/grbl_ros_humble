@@ -48,13 +48,11 @@ class grbl(control, command, configure, logging):
         self.state = self.STATE.ALARM  # initalize to alarm state for safety
         self.node = node  # so we can pass info to ROS
         self.s = None    # serial port object
-        # send() and realtime() write from different threads (patch P3); the lock keeps their
-        # bytes from interleaving. It does not cover readline(), so a realtime byte never waits
-        # for the answer to a running line.
+        # Keeps the bytes of send() and realtime() apart. Not held while reading, so a realtime
+        # byte never waits for the answer to a running line.
         self.write_lock = Lock()
-        # One line exchange (write + read the answer) at a time (patch P4): rclpy runs action
-        # goals as parallel tasks whatever their callback group, and two readers on one port
-        # split each other's lines.
+        # One exchange (write + read the answer) at a time: rclpy runs action goals in parallel,
+        # whatever their callback group.
         self.exchange_lock = Lock()
         # time.monotonic() when the line was sent whose 'ok' is still missing, else None
         self.waiting_since = None
@@ -70,9 +68,7 @@ class grbl(control, command, configure, logging):
         self.x_max_speed = 0
         self.y_max_speed = 0
         self.z_max_speed = 0
-        self.x_steps_mm = 0                  # number of steps per centimeter
-        self.y_steps_mm = 0                  # number of steps per centimeter
-        self.z_steps_mm = 0                  # number of steps per centimeter
-        self.idle = True                     # machine is idle
-        self.origin = [0.0, 0.0, 0.0]        # minimum coordinates  [X, Y, Z]
+        self.x_steps_mm = 0                  # number of steps per mm
+        self.y_steps_mm = 0                  # number of steps per mm
+        self.z_steps_mm = 0                  # number of steps per mm
         self.limits = [0.0, 0.0, 0.0]        # maximum coordinates  [X, Y, Z]

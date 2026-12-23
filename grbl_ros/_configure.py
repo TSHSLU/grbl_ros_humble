@@ -32,19 +32,11 @@ class configure(object):
 
     def clearAlarm(self):
         """Clear the alarm on the GRBL machine."""
-        return self.send(self, r'\$X')
-
-    def enableSteppers(self):
-        """Enable the motors on the GRBL machine."""
-        return self.send(self, 'M17')
+        return self.send('$X')
 
     def feedHold(self):
         """Feed hold the GRBL machine."""
-        return self.send(self, r'\!')
-
-    def disableSteppers(self):
-        """Disable the motors on the GRBL machine."""
-        return self.send(self, 'M17')
+        self.realtime(ord('!'))
 
     def ensureMovementMode(self, absoluteMode=True):
         # GRBL has two movement modes

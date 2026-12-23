@@ -88,8 +88,8 @@ class command(object):
             # try to get current position
             self.send('?')
             if self.state == self.STATE.HOLD:
-                # Left over from an earlier run, e.g. the node was restarted during M0. In a hold
-                # GRBL answers no line, so the next send() would wait forever.
+                # Left over from an earlier run. GRBL answers no line in a hold, so the next
+                # send() would wait forever.
                 self.node.get_logger().warn('GRBL is in a hold from before: resetting it')
                 self.s.write(b'\x18')
                 while not self.read_line().startswith('Grbl'):
@@ -116,35 +116,30 @@ class command(object):
             str: response of GRBL device to GCODE
 
         """
-        
         if(len(gcode) > 0):
             responses = []
             if(self.mode == self.MODE.NORMAL):
                 answer = None
                 with self.exchange_lock:
                     try:
-                        # Lines still waiting belong to earlier exchanges: the 'ok's of the
-                        # startup 'G90\r\n', a status report that came after its 'ok', pushed
-                        # messages. Handle them now, or they would be taken as this line's
-                        # answer and every later answer would be shifted by one.
+                        # Lines still waiting belong to earlier exchanges. Handle them now, or
+                        # they would be taken as the answer to this line.
                         while self.s.inWaiting() > 0:
                             r = self.read_line()
                             if r and r != 'ok':
                                 responses.append(r)
-                        # '?' is a realtime command and goes without line end. As '?\n' it would
-                        # also need the 'ok' for the empty line, and in a feed hold GRBL parses
-                        # no lines until resume: that 'ok' never came and polling stopped.
+                        # '?' is a realtime command: no line end and no 'ok', so it also works
+                        # in a feed hold, when GRBL parses no lines.
                         if gcode == '?':
                             data, ends = b'?', ('<', 'Grbl')
                         else:
                             data, ends = str.encode(gcode + '\n'), ('ok', 'error', 'ALARM', 'Grbl')
                         with self.write_lock:
                             self.s.write(data)
-                        # Read until the answer: the status report for '?'; 'ok' or 'error:N'
-                        # for a line, or 'ALARM:N' when it never will. The reset banner
-                        # ('Grbl 1.1h ...') ends both, since nothing else follows a reset.
                         if gcode != '?':
                             self.waiting_since = time.monotonic()
+                        # The reset banner ('Grbl 1.1h ...') also ends the wait: no answer
+                        # follows a reset.
                         while answer is None:
                             r = self.read_line()
                             if not r:
@@ -152,7 +147,7 @@ class command(object):
                                     return 'SHUTDOWN'   # main() has cancelled the read
                                 continue  # a reset sends empty lines before its banner
                             if r.startswith('<') and gcode != '?':
-                                # Answer to poll_while_waiting(): publish it now. The 'ok' can
+                                # Answer to poll_while_waiting(): publish it now, the 'ok' can
                                 # take minutes (M0 waits for the operator).
                                 self.parse_status(r)
                                 continue
@@ -160,16 +155,14 @@ class command(object):
                             if r.startswith(ends):
                                 answer = r
                     except serial.SerialException as error:
-                        # USB unplugged or controller power cut (emergency stop). ALARM ends the
-                        # wait loop in gcodeCallback; the node shuts down and the launch file
-                        # respawns it.
-                        self.state = self.STATE.ALARM
+                        self.state = self.STATE.ALARM  # ends the wait loop in gcodeCallback
                         self.node.port_lost(error)
                         return 'PORT_LOST'
-                self.waiting_since = None
+                    finally:
+                        # Still under the lock, or it could clear the time of the next line.
+                        self.waiting_since = None
                 self.handle_responses(responses, gcode)
-                # A reset banner anywhere means GRBL was reset since the last exchange (stop), also
-                # when it came before this line and GRBL is Idle again.
+                # Report a reset even if its banner came before this line.
                 return next((r for r in responses if r.startswith('Grbl')), answer)
             elif(self.mode == self.MODE.DEBUG):
                 # in debug mode just return the GCODE that was input
@@ -196,8 +189,7 @@ class command(object):
         """
         Send one GRBL realtime command byte, e.g. '!' (0x21), '~' (0x7E), 0x18 or 0x85.
 
-        No line end and no answer: GRBL takes realtime bytes out of the serial stream at once,
-        even in the middle of a line. So this must not wait for send() and its readline().
+        GRBL handles these at once and sends no answer, so this must not wait for send().
 
         Args:
         ----
@@ -215,10 +207,9 @@ class command(object):
     def handle_responses(self, responses, cmd):
         # iterate over each response line
         for line in responses:
-            # Status reports are published, not logged: at 20 Hz they would flood the log.
+            # Status reports and '$G' answers are polled: publish them, but do not log them.
             if(line[0] == '<'):
                 self.parse_status(line)
-            # '[GC:G0 G54 G17 ...]' answers '$G', which the manager sends every second: same here.
             elif(line.startswith('[GC:')):
                 wcs = re.search(r'\bG5[4-9](\.\d)?\b', line)
                 if wcs:
@@ -236,8 +227,6 @@ class command(object):
             fields[0] = fields[0][1:]
             last_field = len(fields) - 1
             fields[last_field] = fields[last_field][:-1]
-            # for f in fields:
-            #    self.node.get_logger().info(str(f))
             # followed grbl message construction docs
             # https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface#grbl-response-messages
             # The first (Machine State) and second (Current Position) data fields
@@ -246,18 +235,18 @@ class command(object):
             state_msg = self.handle_state(fields[0])
             # parse current position
             self.handle_current_pose(fields[1])
-            # The work offset is only in some reports: after a change and every 10-30 reports.
+            # The work offset is only in some reports.
             for field in fields[2:]:
                 if field.startswith('WCO:'):
                     self.handle_work_offset(field)
             # publish status
             self.node.pub_state_.publish(state_msg)
-        except IndexError:
+        except (IndexError, ValueError):
             self.node.get_logger().warn(
-                'Received status from machine does not have required fields')
+                'Received status from machine is incomplete or corrupt')
             self.node.get_logger().warn(
                 'Status should always include machine state and current position')
-            self.node.get_logger().warn('Received: %s'.format(str(status)))
+            self.node.get_logger().warn('Received: ' + status)
 
     def handle_current_pose(self, pose):
         transforms = []
@@ -295,65 +284,10 @@ class command(object):
         state_msg = State()
         state_msg.header.stamp = self.node.get_clock().now().to_msg()
         state_msg.header.frame_id = self.machine_id
-        # GRBL reports some states with a substate, e.g. 'Hold:0' (hold complete) or 'Door:1'.
-        # Compare only the state; state_name keeps the full text so clients see the substate.
+        # The state can have a substate, e.g. 'Hold:0' or 'Door:1': only state_name keeps it.
         name = state.split(':')[0].upper()
-        
-        if(name == self.STATE.IDLE.name):
-            state_msg.state = self.STATE.IDLE
+        if(name in self.STATE.__members__):
+            self.state = self.STATE[name]
+            state_msg.state = self.state
             state_msg.state_name = state.upper()
-            self.state = self.STATE.IDLE
-        elif(name == self.STATE.RUN.name):
-            state_msg.state = self.STATE.RUN
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.RUN
-        elif(name == self.STATE.ALARM.name):
-            state_msg.state = self.STATE.ALARM
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.ALARM
-        elif(name == self.STATE.JOG.name):
-            state_msg.state = self.STATE.JOG
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.JOG
-        elif(name == self.STATE.HOLD.name):
-            state_msg.state = self.STATE.HOLD
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.HOLD
-        elif(name == self.STATE.DOOR.name):
-            state_msg.state = self.STATE.DOOR
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.DOOR
-        elif(name == self.STATE.CHECK.name):
-            state_msg.state = self.STATE.CHECK
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.CHECK
-        elif(name == self.STATE.HOME.name):
-            state_msg.state = self.STATE.HOME
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.HOME
-        elif(name == self.STATE.SLEEP.name):
-            state_msg.state = self.STATE.SLEEP
-            state_msg.state_name = state.upper()
-            self.state = self.STATE.SLEEP
         return state_msg
-
-    def stream(self, fpath):
-        """
-        Send an entire file of GCODE commands to the GRBL machine.
-
-        Args:
-        ----
-            fpath (str): filepath to GCODE (.nc, .gcode) file to send
-
-        Return:
-        ------
-            str: status of sending the file
-
-        """
-        f = open(fpath, 'r')
-        for raw_line in f:
-            line = raw_line.strip()  # strip all EOL characters for consistency
-            status = self.send(line)
-            if(self.mode == self.MODE.DEBUG):
-                print('    ' + status)
-        return 'ok'

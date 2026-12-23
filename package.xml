@@ -8,10 +8,12 @@
   <license>MIT</license>
 
   <depend>rclpy</depend>
+  <depend>geometry_msgs</depend>
   <depend>grbl_msgs</depend>
   <depend>std_msgs</depend>
+  <depend>tf2_ros</depend>
 
-  <build_depend>python3-serial</build_depend>
+  <exec_depend>python3-serial</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
