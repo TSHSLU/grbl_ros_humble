@@ -106,7 +106,10 @@ class grbl_node(Node):
                 self,
                 SendGcodeCmd,
                 self.machine_id + '/send_gcode_cmd',
-                self.gcodeCallback)
+                self.gcodeCallback,
+                # Every new goal publishes the status of all kept goals. With the default of
+                # 900 s these are thousands (each '?' is a goal) and every goal gets slower.
+                result_timeout=10)
         self.action_send_gcode_file_ = ActionServer(
                 self,
                 SendGcodeFile,
