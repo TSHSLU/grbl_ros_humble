@@ -75,6 +75,7 @@ class grbl_node(Node):
                 ('x_steps', 100),  # mm
                 ('y_steps', 100),  # mm
                 ('z_steps', 100),  # mm
+                ('status_rate_hz', 0.0),  # own status polling, 0 = off
             ])
         # Get parameter values
         self.machine_id = self.get_parameter('machine_id').get_parameter_value().string_value
@@ -163,6 +164,7 @@ class grbl_node(Node):
             # Own callback group: the action callback blocks until the 'ok' arrives.
             self.create_timer(WAIT_POLL_PERIOD_S, self.waitPollCallback,
                               callback_group=MutuallyExclusiveCallbackGroup())
+            self.start_status_timer(self.get_parameter('status_rate_hz').value)
         else:
             # main() exits, so a launch file with respawn can try again.
             self.port_ok = False
@@ -180,6 +182,7 @@ class grbl_node(Node):
         """
         result = SendGcodeCmd.Result()
         command = str(goal_handle.request.command)
+        resets = self.machine.resets
         status = self.machine.send(command)
         if(command == '?'):
             result.success = status.startswith('<')
@@ -187,19 +190,15 @@ class grbl_node(Node):
             # The goal ends when the move is done or stopped, also through a feed hold. '$J' (state
             # JOG) is not waited for, so jog steps can queue up in GRBL.
             moved = False
-            # Some '$' commands reset GRBL themselves, for all others a reset is a stop.
-            stopped = (self.machine.send('?').startswith(('Grbl', 'PORT_LOST'))
-                       and not command.startswith('$'))
+            self.machine.send('?')
             feedback = SendGcodeCmd.Feedback(status='Running ' + command)
-            while not stopped and self.machine.state in (
+            while not self.was_stopped(command, resets) and self.machine.state in (
                     self.machine.STATE.RUN, self.machine.STATE.HOLD):
                 moved = True
                 time.sleep(POLL_PERIOD_S)
-                if self.machine.send('?').startswith(('Grbl', 'PORT_LOST')):
-                    stopped = True
-                    break
+                self.machine.send('?')
                 goal_handle.publish_feedback(feedback)
-            result.success = not stopped and (
+            result.success = not self.was_stopped(command, resets) and (
                 not moved or self.machine.state == self.machine.STATE.IDLE)
         else:
             # 'error:N' (logged with its name), or a reset/alarm instead of an answer
@@ -212,6 +211,16 @@ class grbl_node(Node):
         else:
             goal_handle.abort()
         return result
+
+    def was_stopped(self, command, resets_before):
+        """
+        Tell whether a reset or a lost port has ended the command.
+
+        The resets are counted because the status timer may be the one that reads the reset
+        banner. Some '$' commands reset GRBL themselves, for all others a reset is a stop.
+        """
+        was_reset = self.machine.resets != resets_before and not command.startswith('$')
+        return was_reset or not self.port_ok
 
     def streamCallback(self, goal_handle):
         """
@@ -287,6 +296,22 @@ class grbl_node(Node):
     def waitPollCallback(self):
         """Keep the status coming while GRBL holds back the 'ok' of a line."""
         self.machine.poll_while_waiting(WAIT_POLL_PERIOD_S)
+
+    def start_status_timer(self, rate_hz):
+        """
+        Publish state and position rate_hz times per second, also when no goal is running.
+
+        Without it a client has to send '?' as an action goal for every single status, which is
+        slow and keeps the client's own commands waiting. Off by default (rate 0), so existing
+        clients see no change. A status report takes about 10 ms at 115200 baud: more than
+        20-30 Hz leaves little room for commands.
+        """
+        if rate_hz <= 0.0:
+            return
+        period = 1.0 / rate_hz
+        # Own callback group: a goal that waits for its move must not hold back the status.
+        self.create_timer(period, lambda: self.machine.poll_status(period),
+                          callback_group=MutuallyExclusiveCallbackGroup())
 
 
 def main(args=None):

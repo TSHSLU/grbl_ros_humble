@@ -161,7 +161,9 @@ class command(object):
                     finally:
                         # Still under the lock, or it could clear the time of the next line.
                         self.waiting_since = None
-                self.handle_responses(responses, gcode)
+                    # Under the lock too: otherwise two threads could publish their status in the
+                    # wrong order, and an old 'Idle' would end a move that has just started.
+                    self.handle_responses(responses, gcode)
                 # Report a reset even if its banner came before this line.
                 return next((r for r in responses if r.startswith('Grbl')), answer)
             elif(self.mode == self.MODE.DEBUG):
@@ -180,6 +182,18 @@ class command(object):
         since = self.waiting_since
         if since is not None and time.monotonic() - since > after_s:
             self.realtime(ord('?'))
+
+    def poll_status(self, period_s):
+        """
+        Ask for a status and publish it, unless one is not needed or not possible now.
+
+        Not needed: a waiting goal has just polled as well. Not possible: a line is waiting for
+        its answer; it is usually there within milliseconds, and poll_while_waiting() takes care
+        of the long ones.
+        """
+        recent = time.monotonic() - self.last_status < period_s / 2
+        if not recent and not self.exchange_lock.locked():
+            self.send('?')
 
     def read_line(self):
         """Read one line from GRBL without line end ('' for an empty line)."""
@@ -207,6 +221,8 @@ class command(object):
     def handle_responses(self, responses, cmd):
         # iterate over each response line
         for line in responses:
+            if line.startswith('Grbl'):
+                self.resets += 1
             # Status reports and '$G' answers are polled: publish them, but do not log them.
             if(line[0] == '<'):
                 self.parse_status(line)
@@ -241,6 +257,7 @@ class command(object):
                     self.handle_work_offset(field)
             # publish status
             self.node.pub_state_.publish(state_msg)
+            self.last_status = time.monotonic()
         except (IndexError, ValueError):
             self.node.get_logger().warn(
                 'Received status from machine is incomplete or corrupt')

@@ -24,6 +24,8 @@ This package publishes a transform (aka `tf`) to the most recent machine coordin
 
 Secondly this package runs two ROS2 actions: `send_gcode_cmd` and `send_gcode_file`. Both actions do what they say they do and enable the user to monitor the status of these actions as they happen.
 
+By default the state and position are only published while a goal is running or when a client sends `?`. Set the parameter `status_rate_hz` (e.g. `20.0`) to have the node poll the GRBL device by itself.
+
 ## Getting started
 
 Quick start:
