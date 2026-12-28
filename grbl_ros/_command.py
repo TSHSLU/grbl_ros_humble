@@ -136,8 +136,9 @@ class command(object):
                             data, ends = str.encode(gcode + '\n'), ('ok', 'error', 'ALARM', 'Grbl')
                         with self.write_lock:
                             self.s.write(data)
-                        if gcode != '?':
-                            self.waiting_since = time.monotonic()
+                        # Also for '?': a single lost answer would block this port for good.
+                        # poll_while_waiting() asks again, and any status ends the wait.
+                        self.waiting_since = time.monotonic()
                         # The reset banner ('Grbl 1.1h ...') also ends the wait: no answer
                         # follows a reset.
                         while answer is None:

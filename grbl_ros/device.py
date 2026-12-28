@@ -42,6 +42,9 @@ from tf2_ros.transform_broadcaster import TransformBroadcaster
 POLL_PERIOD_S = 0.05
 # Status poll while a line waits for its 'ok' (4 Hz), e.g. during M0.
 WAIT_POLL_PERIOD_S = 0.25
+# Fixed, because the default is one per CPU core: with few cores, a goal and the status timer that
+# both wait for the port would leave no thread for the realtime commands and for asking again.
+NUM_THREADS = 8
 
 
 class grbl_node(Node):
@@ -319,7 +322,7 @@ def main(args=None):
     node = grbl_node()
     if node.port_ok:
         try:
-            rclpy.spin(node, MultiThreadedExecutor())
+            rclpy.spin(node, MultiThreadedExecutor(num_threads=NUM_THREADS))
         except (KeyboardInterrupt, ExternalShutdownException):
             pass
     # try_shutdown: Ctrl+C or port_lost() may have shut the context down already.
