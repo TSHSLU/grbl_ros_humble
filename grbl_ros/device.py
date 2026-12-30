@@ -186,9 +186,13 @@ class grbl_node(Node):
         result = SendGcodeCmd.Result()
         command = str(goal_handle.request.command)
         resets = self.machine.resets
-        status = self.machine.send(command)
+        no_wait = goal_handle.request.no_wait
+        status = self.machine.send(command, no_wait)
         if(command == '?'):
             result.success = status.startswith('<')
+        elif(status == 'ok' and no_wait):
+            # Streaming: GRBL has planned the line, the client may send the next one right away.
+            result.success = True
         elif(status == 'ok'):
             # The goal ends when the move is done or stopped, also through a feed hold. '$J' (state
             # JOG) is not waited for, so jog steps can queue up in GRBL.

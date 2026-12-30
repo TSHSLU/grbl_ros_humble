@@ -103,13 +103,14 @@ class command(object):
         """Shutdown the GRBL machine."""
         self.s.close()
 
-    def send(self, gcode):
+    def send(self, gcode, streamed=False):
         """
         Send some specified GCODE to the GRBL machine.
 
         Args:
         ----
             gcode (str): GCODE string to send
+            streamed (bool): the line belongs to a program that is streamed (see poll_status())
 
         Return:
         ------
@@ -121,6 +122,7 @@ class command(object):
             if(self.mode == self.MODE.NORMAL):
                 answer = None
                 with self.exchange_lock:
+                    self.streamed = streamed
                     try:
                         # Lines still waiting belong to earlier exchanges. Handle them now, or
                         # they would be taken as the answer to this line.
@@ -190,11 +192,15 @@ class command(object):
 
         Not needed: a waiting goal has just polled as well. Not possible: a line is waiting for
         its answer; it is usually there within milliseconds, and poll_while_waiting() takes care
-        of the long ones.
+        of the long ones. Except for a streamed program: with a full planner there is nearly
+        always a line waiting, so the '?' goes out as a realtime byte and send() reads the answer.
         """
-        recent = time.monotonic() - self.last_status < period_s / 2
-        if not recent and not self.exchange_lock.locked():
+        if time.monotonic() - self.last_status < period_s / 2:
+            return
+        if not self.exchange_lock.locked():
             self.send('?')
+        elif self.streamed:
+            self.realtime(ord('?'))
 
     def read_line(self):
         """Read one line from GRBL without line end ('' for an empty line)."""
